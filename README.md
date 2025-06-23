@@ -30,6 +30,7 @@
      * [Startup modes](#startup-modes)
   * [Environment variables](#environment-variables)
      * [User and group identifiers](#user-and-group-identifiers)
+     * [Running as non-root user](#running-as-non-root-user)
      * [Java cryptographic strength policy](#java-cryptographic-strength-policy)
      * [Time zone configuration](#time-zone-configuration)
   * [Parameters](#parameters)
@@ -126,7 +127,6 @@ docker run \
   -v openhab_addons:/openhab/addons \
   -v openhab_conf:/openhab/conf \
   -v openhab_userdata:/openhab/userdata \
-  -e "CRYPTO_POLICY=unlimited" \
   -e "TZ=Europe/Berlin" \
   -d \
   --restart=always \
@@ -148,7 +148,6 @@ services:
       - "./openhab_conf:/openhab/conf"
       - "./openhab_userdata:/openhab/userdata"
     environment:
-      CRYPTO_POLICY: "unlimited"
       OPENHAB_HTTP_PORT: "8080"
       OPENHAB_HTTPS_PORT: "8443"
       TZ: "Europe/Berlin"
@@ -167,7 +166,6 @@ services:
       - "openhab_conf:/openhab/conf"
       - "openhab_userdata:/openhab/userdata"
     environment:
-      CRYPTO_POLICY: "unlimited"
       OPENHAB_HTTP_PORT: "8080"
       OPENHAB_HTTPS_PORT: "8443"
       TZ: "Europe/Berlin"
@@ -221,7 +219,6 @@ services:
       - "./openhab_conf:/openhab/conf"
       - "./openhab_userdata:/openhab/userdata"
     environment:
-      CRYPTO_POLICY: "unlimited"
       OPENHAB_HTTP_PORT: "8080"
       OPENHAB_HTTPS_PORT: "8443"
       TZ: "Europe/Berlin"
@@ -240,7 +237,6 @@ docker run \
   -v /opt/openhab/addons:/openhab/addons \
   -v /opt/openhab/conf:/openhab/conf \
   -v /opt/openhab/userdata:/openhab/userdata \
-  -e "CRYPTO_POLICY=unlimited" \
   -e "TZ=Europe/Berlin" \
   openhab/openhab:5.2.5
 ```
@@ -278,7 +274,6 @@ If run elsewhere, replace it with ro.
       pull: true
       restart_policy: unless-stopped
       env:
-        CRYPTO_POLICY: "unlimited"
         TZ: "Europe/Berlin"
 ```
 
@@ -323,9 +318,10 @@ The debug mode is started with the command:
 
 ## Environment variables
 
-* `CRYPTO_POLICY`=limited
+* `CRYPTO_POLICY`=unlimited
 * `EXTRA_JAVA_OPTS`=""
 * `EXTRA_SHELL_OPTS`=""
+* `EXTRA_SYNC_DIRS`=""
 * `LC_ALL`=en_US.UTF-8
 * `LANG`=en_US.UTF-8
 * `LANGUAGE`=en_US.UTF-8
@@ -337,10 +333,16 @@ The debug mode is started with the command:
 
 ### User and group identifiers
 
-The group ID will default to the same value as the user ID.
-By default the openHAB user in the container is running with:
+By default openHAB runs in the container with:
 
-* `uid=9001(openhab) gid=9001(openhab) groups=9001(openhab)`
+* `uid=9001(openhab) gid=9001(openhab)`
+
+The `openhab` user is also a member of groups with the group IDs used for device access (e.g. `dialout`) on common host distributions.
+
+When the container starts as `root` (the default), it changes the IDs of the `openhab` user to `USER_ID` and `GROUP_ID` and the ownership of the files in the volumes to these IDs.
+Both default to 9001, so also set `GROUP_ID` when you change `USER_ID`.
+Read-only volumes are not changed, and when `/etc/passwd` or `/etc/group` is mounted, the IDs in these files are used instead.
+`--group-add` has no effect on openHAB in this mode, because it starts with the groups of the `openhab` user.
 
 Make sure that either
 
@@ -364,21 +366,52 @@ docker run \
 
 You can obtain your user and group ID by executing the `id --user` and `id --group` commands.
 
+### Running as non-root user
+
+By default the container starts as `root` to apply the `USER_ID` and `GROUP_ID`, set file ownership and configure the system before it starts openHAB as the `openhab` user.
+When your environment requires containers to run as a non-root user, start the container as the `openhab` user instead:
+
+```shell
+docker run \
+(...)
+--user 9001 \
+(...)
+```
+
+With Docker Compose, use `user: "9001"` instead.
+Only specify the user ID, so the `openhab` user keeps its membership of groups used for device access (e.g. `dialout`).
+When you also specify a group ID, add these groups with `--group-add`.
+
+As non-root user the container cannot change file ownership, so the user must be able to write to the mounted directories, e.g. after `sudo chown -R 9001:9001 /opt/openhab`.
+New Docker named volumes are already owned by 9001.
+When your directories are owned by other `USER_ID` and `GROUP_ID` values used before, you can also use these IDs and add the groups for device access:
+
+```shell
+docker run \
+(...)
+--user 1000:1000 \
+--group-add dialout \
+(...)
+```
+
+When running as non-root user:
+
+* The `USER_ID` and `GROUP_ID` environment variables are ignored
+* File ownership of the volumes is not changed
+* `/etc/localtime` is not changed, but Java still uses the time zone in the `TZ` environment variable
+* Capabilities for libpcap support are not configured
+* Scripts in `/etc/cont-init.d` also run as non-root user
+
 ### Java cryptographic strength policy
 
-Due to local laws and export restrictions the containers use Java with a limited cryptographic strength policy.
-Some openHAB functionality may depend on unlimited strength which can be enabled by configuring the environment variable `CRYPTO_POLICY`=unlimited
+By default the containers use Java with an unlimited cryptographic strength policy.
+Make sure this is allowed by local laws and you agree with the applicable license and terms (see [OpenJDK (Cryptographic Cautions)](https://openjdk.java.net/groups/security)).
 
-Before enabling this make sure this is allowed by local laws and you agree with the applicable license and terms (see [OpenJDK (Cryptographic Cautions)](https://openjdk.java.net/groups/security)).
+When local laws or export restrictions require it, use a limited cryptographic strength policy by configuring the environment variable `CRYPTO_POLICY`=limited
 
-The following functionality depends on the unlimited cryptographic strength policy:
-
-* air-Q Binding
-* KM200 Binding
-* Linky Binding
-* Loxone Binding
-* MQTT Binding
-* openHAB Marketplace
+Older images use the limited policy by default.
+When using an older image, configure `CRYPTO_POLICY`=unlimited to use the unlimited policy.
+When upgrading from an older image, configure `CRYPTO_POLICY`=limited if you still need the limited policy.
 
 ### Time zone configuration
 
@@ -437,6 +470,9 @@ and add a volume mount to your startup:
 and put your scripts into that directory.
 This can be done by either using a volume mount (see the examples above) or creating your own images which inherit from the official ones.
 
+After running the scripts, changes in the openHAB directories are written to disk.
+When your scripts write to other volumes, add their directories to the `EXTRA_SYNC_DIRS` environment variable (separated by spaces, e.g. `EXTRA_SYNC_DIRS="/data /backup"`), so these changes are also written to disk.
+
 ## Upgrading
 
 Upgrading openHAB requires changes to the user mapped in userdata folder.
@@ -461,6 +497,7 @@ All messages shown during the update are also logged to `userdata/logs/update.lo
 This error message indicates that the data in the volumes is not properly initialized.
 The error is usually the result of a permissions issue or already putting files into volumes without the volumes having been initialized by the container first.
 When mounting directories into the container, check that these directories exist, are completely empty and are owned by the same `USER_ID` and `GROUP_ID` as configured in the container ENV variables.
+When [running as non-root user](#running-as-non-root-user), these variables are ignored, so the directories must be writable by the user ID the container runs with (e.g. `--user 9001`).
 
 ### Missing some preinstalled package
 
@@ -498,26 +535,46 @@ For more information on this see the [Docker documentation](https://docs.docker.
 
 ## Building the images
 
-Checkout the GitHub repository, change to a directory containing a Dockerfile (e.g. `/debian`) and then run these commands to build and run a Docker image for your current platform:
+Check out the GitHub repository and run the following commands from its root directory to build and run a Debian-based Docker image for your current platform:
 
 ```shell
-$ docker build --build-arg JAVA_VERSION=21 --build-arg OPENHAB_VERSION=5.2.5 --tag openhab/openhab .
-$ docker run openhab/openhab
+docker build \
+  --file debian/Dockerfile \
+  --build-arg JAVA_VERSION=21 \
+  --build-arg OPENHAB_VERSION=5.2.5 \
+  --tag openhab/openhab \
+  .
 ```
+
+```shell
+docker run openhab/openhab
+```
+
+To build the Alpine-based image instead, use `--file alpine/Dockerfile`.
 
 To be able to build the same image for other platforms (e.g. arm/v7, arm64 on amd64) Docker CE with BuildKit support can be used.
 
 First configure QEMU binary formats and a builder using:
 
 ```shell
-$ docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install all
-$ docker buildx create --name builder --use
+docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install all
 ```
 
-Change to a directory containing a Dockerfile (e.g. `/debian`) and then use the following command to build an ARM64 image:
+```shell
+docker buildx create --name builder --use
+```
+
+Then run the following command from the root directory to build an ARM64 Debian image:
 
 ```shell
-$ docker buildx build --build-arg JAVA_VERSION=21 --build-arg OPENHAB_VERSION=5.2.5 --platform linux/arm64 --tag openhab/openhab --load .
+docker buildx build \
+  --file debian/Dockerfile \
+  --build-arg JAVA_VERSION=21 \
+  --build-arg OPENHAB_VERSION=5.2.5 \
+  --platform linux/arm64 \
+  --tag openhab/openhab \
+  --load \
+  .
 ```
 
 The `build` script in the root of the repository helps to simplify building the openHAB images with BuildKit.

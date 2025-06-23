@@ -21,9 +21,10 @@ ARG JAVA_VERSION
 ARG OPENHAB_VERSION
 
 ENV \
-    CRYPTO_POLICY="limited" \
+    CRYPTO_POLICY="unlimited" \
     EXTRA_JAVA_OPTS="" \
     EXTRA_SHELL_OPTS="" \
+    EXTRA_SYNC_DIRS="" \
     GROUP_ID="9001" \
     KARAF_EXEC="exec" \
     LC_ALL="en_US.UTF-8" \
@@ -98,9 +99,18 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Limit JDK crypto policy by default to comply with local laws which may prohibit use of unlimited strength cryptography
+# Create user and groups
+COPY --chmod=755 common/create-groups /tmp/create-groups
+RUN groupadd -g $GROUP_ID openhab && \
+    adduser -u $USER_ID --disabled-password --comment '' --home "${OPENHAB_HOME}" --no-create-home --ingroup openhab openhab && \
+    /tmp/create-groups && \
+    rm /tmp/create-groups
+
+# Keep the JDK default unlimited crypto policy and add limited.security for local laws which may prohibit using it
+# The entrypoint uses limited.security to override the policy when CRYPTO_POLICY=limited
 RUN JAVA_HOME=$(find /usr/lib/jvm -mindepth 1 -maxdepth 1 -type d) && \
-    sed -i 's/^crypto.policy=unlimited/crypto.policy=limited/' "${JAVA_HOME}/conf/security/java.security"
+    grep -q '^crypto.policy=unlimited$' "${JAVA_HOME}/conf/security/java.security" && \
+    echo 'crypto.policy=limited' > "${JAVA_HOME}/conf/security/limited.security"
 
 # Install openHAB
 # Set permissions for openHAB. Export TERM variable. See issue #30 for details!
@@ -117,9 +127,9 @@ RUN version="$(echo $OPENHAB_VERSION | sed 's/snapshot/SNAPSHOT/g')" && \
     touch "${OPENHAB_LOGDIR}/openhab.log" && \
     mkdir -p "${OPENHAB_HOME}/dist" && \
     cp -a "${OPENHAB_CONF}" "${OPENHAB_USERDATA}" "${OPENHAB_HOME}/dist" && \
+    chown -R openhab:openhab "${OPENHAB_HOME}" && \
     echo 'export TERM=${TERM:=dumb}' | tee -a ~/.bashrc
-COPY update ${OPENHAB_HOME}/runtime/bin/update
-RUN chmod +x ${OPENHAB_HOME}/runtime/bin/update
+COPY --chown=openhab:openhab --chmod=755 common/update ${OPENHAB_HOME}/runtime/bin/update
 
 # Expose volume with configuration and userdata dir
 VOLUME ${OPENHAB_CONF} ${OPENHAB_USERDATA} ${OPENHAB_HOME}/addons
@@ -132,8 +142,7 @@ HEALTHCHECK --interval=1m --timeout=10s --retries=3 --start-period=20m CMD ["/bi
 
 # Set working directory and entrypoint
 WORKDIR ${OPENHAB_HOME}
-COPY entrypoint /entrypoint
-RUN chmod +x /entrypoint
+COPY --chmod=755 common/entrypoint /entrypoint
 ENTRYPOINT ["/entrypoint"]
 
 # Execute command
