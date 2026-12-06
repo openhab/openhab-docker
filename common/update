@@ -158,7 +158,7 @@ echo "          openHAB Docker update script          "
 echo "################################################"
 echo ""
 
-# Run the initialisation functions defined above
+# Run the initialization functions defined above
 setup
 
 current_version_number=$(get_version_number "$current_version")
