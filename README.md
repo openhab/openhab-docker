@@ -557,7 +557,7 @@ To be able to build the same image for other platforms (e.g. arm/v7, arm64 on am
 First configure QEMU binary formats and a builder using:
 
 ```shell
-docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install all
+docker run --privileged --rm tonistiigi/binfmt:qemu-v10.2.3 --install all
 ```
 
 ```shell
