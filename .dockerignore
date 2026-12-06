@@ -6,6 +6,7 @@
 .github
 
 # Documentation and repository tooling
+AGENTS.md
 README.md
 LICENSE
 build
