@@ -1,0 +1,66 @@
+#!/bin/bash
+# Adds the openhab user to groups with the group IDs used for device access on host distributions
+set -euo pipefail
+
+# Group IDs commonly used by hardware-access groups on host distributions.
+#
+# The group names in this configuration are documentation only. For each
+# unique GID, this script creates an openhab-gid-<gid> group and adds the
+# openhab user to it.
+host_groups="
+Alpine:             audio=18,  dialout=20, uucp=14
+CentOS/RedHat:      audio=63,  dialout=18, uucp=14
+Debian/Ubuntu:      audio=29,  dialout=20, uucp=10
+Linux from Scratch: audio=11,  dialout=10, uucp=32
+openSUSE (old):     audio=17,  dialout=16, uucp=14
+openSUSE (new):     audio=492, dialout=490
+Raspberry Pi OS:    audio=29,  dialout=20, uucp=10, gpio=997
+"
+
+declare -A gids=()
+
+if ! id -u openhab >/dev/null 2>&1; then
+    echo "User openhab does not exist" >&2
+    exit 1
+fi
+
+# Extract all configured GIDs and remove duplicates.
+while IFS= read -r line; do
+    group_entries="${line#*:}"
+    IFS=',' read -r -a entries <<< "$group_entries"
+
+    for entry in "${entries[@]}"; do
+        gid="${entry##*=}"
+        gid="${gid//[[:space:]]/}"
+
+        if [[ "$gid" =~ ^[0-9]+$ ]]; then
+            gids["$gid"]=1
+        fi
+    done
+done <<< "$host_groups"
+
+if (( ${#gids[@]} == 0 )); then
+    echo "No group IDs configured" >&2
+    exit 1
+fi
+
+# Create one deterministic group for each unique GID.
+while IFS= read -r gid; do
+    group_name="openhab-gid-$gid"
+    existing_group="$(getent group "$group_name" || true)"
+
+    if [[ -n "$existing_group" ]]; then
+        existing_gid="$(cut -d: -f3 <<< "$existing_group")"
+
+        if [[ "$existing_gid" != "$gid" ]]; then
+            echo "Group $group_name already exists with GID $existing_gid instead of $gid" >&2
+            exit 1
+        fi
+    else
+        # A group with this numeric GID may already exist in the base image.
+        # Creating a second name for the same GID is intentional.
+        groupadd -o -g "$gid" "$group_name"
+    fi
+
+    usermod -a -G "$group_name" openhab
+done < <(printf '%s\n' "${!gids[@]}" | sort -n)

@@ -1,0 +1,170 @@
+#!/bin/bash
+# Configures the container and starts openHAB, or the command given as container arguments
+
+interactive=$(if test -t 0; then echo true; else echo false; fi)
+# EXTRA_SHELL_OPTS is not quoted, because it may contain multiple options
+# shellcheck disable=SC2086
+set -euxo pipefail ${EXTRA_SHELL_OPTS-}
+IFS=$'\n\t'
+
+# Steps that require root privileges are skipped when the container runs as a non-root user
+is_root=$(if [ "$(id -u)" -eq 0 ]; then echo true; else echo false; fi)
+if [ "$is_root" == "false" ]; then
+  echo "Running as non-root user $(id -u):$(id -g). Skipping configuration that requires root privileges."
+fi
+
+# Configure time zone
+if [ -n "${TZ:-}" ]; then
+  # Docker mounts a file on the target of a symlinked /etc/localtime, so look up the resolved path
+  localtime_path=$(readlink -f /etc/localtime || echo /etc/localtime)
+  if grep -q " ${localtime_path} " /proc/self/mountinfo; then
+    echo "Warning: /etc/localtime is mounted. Please remove this volume mount and use the TZ environment variable instead."
+  else
+    if [ ! -f "/usr/share/zoneinfo/${TZ}" ]; then
+      echo "Error: Invalid timezone '${TZ}' set in TZ environment variable" >&2
+      exit 1
+    fi
+    # Without root privileges /etc/localtime cannot be changed, Java and the C library then use the TZ environment variable
+    if [ "$is_root" == "true" ]; then
+      ln -sf "/usr/share/zoneinfo/${TZ}" /etc/localtime
+    fi
+  fi
+else
+  echo "TZ environment variable is not set. Skipping time zone configuration."
+fi
+
+# Determine Java home directory independent of JVM vendor, version and environment variables
+JAVA_HOME=$(find /usr/lib/jvm -mindepth 1 -maxdepth 1 -type d)
+export JAVA_HOME
+
+# Configure Java cryptographic strength policy (the JDK default is unlimited)
+# Overriding the policy with a security properties file also works when running as non-root user
+case "${CRYPTO_POLICY:-unlimited}" in
+  unlimited)
+    ;;
+  limited)
+    echo "Configuring Java limited strength cryptography policy..."
+    export EXTRA_JAVA_OPTS="-Djava.security.properties=${JAVA_HOME}/conf/security/limited.security ${EXTRA_JAVA_OPTS:-}"
+    ;;
+  *)
+    echo "Error: Invalid policy '${CRYPTO_POLICY}' set in CRYPTO_POLICY environment variable (use 'limited' or 'unlimited')" >&2
+    exit 1
+    ;;
+esac
+
+# Set capabilities when available for add-ons using Pcap4J
+if [ "$is_root" == "true" ] && capsh --print | grep -E 'Current:.+,cap_net_admin,cap_net_raw,.+' >/dev/null; then
+  setcap cap_net_raw,cap_net_admin=eip "${JAVA_HOME}/bin/java"
+
+  # musl (Alpine) ignores the relative library paths of programs with capabilities,
+  # so add the Java library directories to the musl library path
+  if [ -e "/lib/ld-musl-$(arch).so.1" ]; then
+    musl_path_file="/etc/ld-musl-$(arch).path"
+    for lib_dir in /lib /usr/lib "${JAVA_HOME}/lib" "${JAVA_HOME}/lib/jli" "${JAVA_HOME}/lib/security" "${JAVA_HOME}/lib/server"; do
+      grep -qxF "$lib_dir" "$musl_path_file" 2>/dev/null || echo "$lib_dir" >> "$musl_path_file"
+    done
+  fi
+fi
+
+# Delete stale nrjavaserial lock files and Karaf instance.properties to avoid PID conflicts on restarts
+rm -f /var/lock/LCK..*
+rm -f "${OPENHAB_USERDATA}/tmp/instances/instance.properties"
+
+# Change the openhab user and group IDs when they differ from the configured IDs
+if [ "$is_root" == "true" ]; then
+  # Mounted user and group files are not changed, because this fails for read-only mounts
+  # and would change the files of the host for writable mounts
+  if grep -q -E " /etc/(passwd|group) " /proc/self/mountinfo; then
+    echo "Warning: /etc/passwd or /etc/group is mounted. Using the openhab user and group IDs of these files instead of USER_ID and GROUP_ID."
+  else
+    NEW_USER_ID=${USER_ID:-9001}
+    NEW_GROUP_ID=${GROUP_ID:-9001}
+    if ! [[ "$NEW_USER_ID" =~ ^[0-9]+$ && "$NEW_GROUP_ID" =~ ^[0-9]+$ ]]; then
+      echo "Error: USER_ID ('${NEW_USER_ID}') and GROUP_ID ('${NEW_GROUP_ID}') must be numeric" >&2
+      exit 1
+    fi
+    if [ "$(id -g openhab)" != "$NEW_GROUP_ID" ]; then
+      echo "Change openhab group id to ${NEW_GROUP_ID}"
+      groupmod --non-unique --gid "$NEW_GROUP_ID" openhab
+    fi
+    if [ "$(id -u openhab)" != "$NEW_USER_ID" ]; then
+      echo "Change openhab user id to ${NEW_USER_ID}"
+      # usermod also changes the owner of files in the home directory and exits with 12 when it cannot change them
+      # (e.g. in read-only volumes), the ownership of the other files is changed below
+      usermod --uid "$NEW_USER_ID" openhab || [ $? -eq 12 ]
+    fi
+  fi
+  echo "Starting with openhab user id: $(id -u openhab) and group id: $(id -g openhab)"
+fi
+
+initialize_volume() {
+  volume="$1"
+  source="$2"
+
+  if [ -z "$(ls -A "$volume")" ]; then
+    echo "Initializing empty volume ${volume} ..."
+    cp -av "${source}/." "${volume}/"
+  fi
+}
+
+# Initialize empty volumes and update userdata
+initialize_volume "${OPENHAB_CONF}" "${OPENHAB_HOME}/dist/conf"
+initialize_volume "${OPENHAB_USERDATA}" "${OPENHAB_HOME}/dist/userdata"
+
+# Update userdata if versions do not match
+if [ -n "$(cmp "${OPENHAB_USERDATA}/etc/version.properties" "${OPENHAB_HOME}/dist/userdata/etc/version.properties")" ]; then
+  echo "Image and userdata versions differ! Starting an upgrade." | tee "${OPENHAB_LOGDIR}/update.log"
+
+  # Make a backup of userdata
+  backup_file=userdata-$(date +"%FT%H-%M-%S").tar
+  if [ ! -d "${OPENHAB_BACKUPS}" ]; then
+    mkdir "${OPENHAB_BACKUPS}"
+  fi
+  # Relative paths make the exclude work with both GNU tar (Debian) and BusyBox tar (Alpine)
+  tar -c -f "${OPENHAB_BACKUPS}/${backup_file}" -C / --exclude="${OPENHAB_BACKUPS#/}" "${OPENHAB_USERDATA#/}"
+  echo "You can find backup of userdata in ${OPENHAB_BACKUPS}/${backup_file}" | tee -a "${OPENHAB_LOGDIR}/update.log"
+
+  exec "${OPENHAB_HOME}/runtime/bin/update" 2>&1 | tee -a "${OPENHAB_LOGDIR}/update.log"
+fi
+
+# Set openhab folder permission
+# Only files with another owner are changed, so unchanged files are not copied into the container layer
+# Read-only volumes cannot be changed, so these are skipped
+if [ "$is_root" == "true" ]; then
+  prune_args=()
+  while read -r readonly_dir; do
+    echo "Skipping ownership changes in read-only volume ${readonly_dir}"
+    prune_args+=(-path "${readonly_dir}" -prune -o)
+  done < <(awk -v home="${OPENHAB_HOME}" '($5 == home || index($5, home "/") == 1) && $6 ~ /(^|,)ro(,|$)/ {print $5}' /proc/self/mountinfo)
+  find "${OPENHAB_HOME}" "${prune_args[@]}" \( ! -user openhab -o ! -group openhab \) -exec chown -h openhab:openhab {} +
+fi
+
+# Write initialized volumes, updated files and ownership changes to disk and prevent 'text file busy' errors
+# Only the file systems containing openHAB files are synced, instead of all file systems of the host
+# Syncing is best effort, so errors do not prevent openHAB from starting
+openhab_dirs=("${OPENHAB_HOME}" "${OPENHAB_CONF}" "${OPENHAB_USERDATA}" "${OPENHAB_HOME}/addons")
+sync -f "${openhab_dirs[@]}" || echo "Warning: Failed to write the openHAB directories to disk"
+
+# Run s6-style init continuation scripts if dir exists and s6 is not installed
+if [ -d /etc/cont-init.d ] && ! compgen -G '/bin/s6-*' >/dev/null && ! compgen -G '/usr/bin/s6-*' >/dev/null; then
+  for script in $(find /etc/cont-init.d -type f | grep -v \~ | sort); do
+    # shellcheck source=/dev/null
+    . "${script}"
+  done
+  # Sync again after continuation scripts have been run, also including
+  # the whitespace separated directories in EXTRA_SYNC_DIRS the scripts may have written to
+  IFS=$' \t\n' read -r -d '' -a extra_sync_dirs <<< "${EXTRA_SYNC_DIRS:-}" || true
+  sync -f "${openhab_dirs[@]}" "${extra_sync_dirs[@]}" || echo "Warning: Failed to write the openHAB directories or EXTRA_SYNC_DIRS (${EXTRA_SYNC_DIRS:-}) to disk"
+fi
+
+# Use server mode with the default command when there is no pseudo-TTY
+if [ "$interactive" == "false" ] && [ "$(IFS=" "; echo "$@")" == "su-exec openhab tini -s ./start.sh" ]; then
+  set -- "$@" server
+fi
+
+# Only root can switch users, so a non-root user runs the command without su-exec
+if [ "$is_root" == "false" ] && [ $# -ge 2 ] && [ "$1" == "su-exec" ] && [ "$2" == "openhab" ]; then
+  shift 2
+fi
+
+exec "$@"

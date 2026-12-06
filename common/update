@@ -1,9 +1,22 @@
-#!/bin/sh
+#!/bin/bash
+# Updates userdata and the addons KAR file to the openHAB version of the image
+#
+# The script does not stop when an update step fails (no 'set -e'), because the new version.properties is copied
+# halfway, after which the update is not run again. Stopping would then skip the remaining steps for good, and stopping
+# before that would repeat the steps on every restart. Instead, failed steps are reported and counted.
+set -uo pipefail
+
+errors=0
+
+report_error() {
+  printf '  \033[31mError:\033[m    %s\n' "$1" >&2
+  errors=$((errors+1))
+}
 
 setup() {
-  # Ask to run as root to prevent us from running sudo in this script.
-  if [ "$(id -u)" -ne 0 ]; then
-    echo "Please run this script as root! (e.g. use sudo)" >&2
+  # The script does not use sudo, so it must run as a user that can modify userdata (e.g. root or openhab).
+  if [ ! -w "${OPENHAB_USERDATA}" ]; then
+    echo "Please run this script as a user with write access to ${OPENHAB_USERDATA}! (e.g. use sudo)" >&2
     exit 1
   fi
 
@@ -24,11 +37,12 @@ setup() {
   fi
 }
 
+# Runs an update.lst command, which stops at the first failing step and then returns a non-zero exit status
 run_command() {
     string="$1"
-    string="$(echo "$string" | sed "s:\$OPENHAB_USERDATA:${OPENHAB_USERDATA:?}:g")"
-    string="$(echo "$string" | sed "s:\$OPENHAB_CONF:${OPENHAB_CONF:?}:g")"
-    string="$(echo "$string" | sed "s:\$OPENHAB_HOME:${OPENHAB_HOME:?}:g")"
+    string="${string//\$OPENHAB_USERDATA/${OPENHAB_USERDATA:?}}"
+    string="${string//\$OPENHAB_CONF/${OPENHAB_CONF:?}}"
+    string="${string//\$OPENHAB_HOME/${OPENHAB_HOME:?}}"
 
     command="$(echo "$string" | awk -F';' '{print $1}')"
     param1="$(echo "$string" | awk -F';' '{print $2}')"
@@ -39,10 +53,10 @@ run_command() {
     'DEFAULT')
       if [ -f "$param1" ]; then
         echo "  Adding '.bak' to $param1"
-        mv "$param1" "$param1.bak"
+        mv "$param1" "$param1.bak" || return
       fi
       echo "  Using default file $param1"
-      cp "$(echo "$param1" | sed "s:${OPENHAB_HOME}:${OPENHAB_HOME}/dist:g")" "$param1"
+      cp "${param1/#"${OPENHAB_HOME}"/"${OPENHAB_HOME}/dist"}" "$param1"
     ;;
     'DELETE')
       # We should be strict and specific here, i.e only delete one file.
@@ -64,10 +78,10 @@ run_command() {
         echo "  Moving:   From $param1 to $param2"
         file_dir=$(dirname "$param2")
         # Create directory with same ownership as file
-        if [ ! -d file_dir ]; then
-          mkdir -p "$file_dir"
-          prev_user_group=$(ls -ld "$param1" | awk '{print $3 ":" $4}')
-          chown -R "$prev_user_group" "$file_dir"
+        if [ ! -d "$file_dir" ]; then
+          mkdir -p "$file_dir" || return
+          prev_user_group=$(stat -c '%u:%g' "$param1") || return
+          chown -R "$prev_user_group" "$file_dir" || return
         fi
         mv "$param1" "$param2"
       fi
@@ -131,7 +145,7 @@ scan_versioning_list() {
     ;;
     *)
       if $in_section && $in_new_version; then
-        run_command "$line"
+        run_command "$line" || report_error "Failed: $line"
       fi
     ;;
     esac
@@ -166,17 +180,19 @@ while IFS= read -r file_name
 do
   full_path="${OPENHAB_HOME}/dist/userdata/etc/${file_name}"
   if [ -f "$full_path" ]; then
-    cp "$full_path" "${OPENHAB_USERDATA}/etc/"
+    cp "$full_path" "${OPENHAB_USERDATA}/etc/" || report_error "Failed to copy ${full_path} to ${OPENHAB_USERDATA}/etc/"
   fi
 done < "${OPENHAB_HOME}/runtime/bin/userdata_sysfiles.lst"
 
 # Clearing the cache, marketplace and tmp folders is necessary for upgrade.
 echo "Clearing cache..."
-rm -rf "${OPENHAB_USERDATA:?}/cache"
-if [ $(get_version_number "${oh_version}") -ge $(get_version_number "4.2.0") ]; then
-  rm -rf "${OPENHAB_USERDATA:?}/marketplace"
+clear_dirs=(cache tmp)
+if [ "$(get_version_number "${oh_version}")" -ge "$(get_version_number "4.2.0")" ]; then
+  clear_dirs+=(marketplace)
 fi
-rm -rf "${OPENHAB_USERDATA:?}/tmp"
+for clear_dir in "${clear_dirs[@]}"; do
+  rm -rf "${OPENHAB_USERDATA:?}/${clear_dir}" || report_error "Failed to delete ${OPENHAB_USERDATA}/${clear_dir}"
+done
 
 # Perform version specific post-update commands
 scan_versioning_list "POST" "Performing post-update tasks for version"
@@ -185,10 +201,9 @@ scan_versioning_list "POST" "Performing post-update tasks for version"
 addons_file="${OPENHAB_HOME}/addons/openhab-addons-${current_version}.kar"
 if [ -f "$addons_file" ]; then
   echo "Found an openHAB addons file, replacing with new version..."
-  rm -f "${addons_file:?}"
-  curl -Lf# "$addons_download_location" -o "${OPENHAB_HOME}/addons/openhab-addons-${oh_version}.kar" || {
-      echo "Download of addons file failed, please find it on the openHAB website (www.openhab.org)" >&2
-  }
+  rm -f "${addons_file:?}" || report_error "Failed to delete ${addons_file}"
+  curl -Lf# "$addons_download_location" -o "${OPENHAB_HOME}/addons/openhab-addons-${oh_version}.kar" ||
+    report_error "Download of addons file failed, please find it on the openHAB website (www.openhab.org)"
 fi
 echo ""
 
@@ -204,5 +219,9 @@ if [ -f "${OPENHAB_HOME}/runtime/bin/upgradetool.jar" ]; then
 fi
 
 echo ""
-echo "SUCCESS: openHAB updated from ${current_version} to ${oh_version}"
+if [ "$errors" -eq 0 ]; then
+  echo "SUCCESS: openHAB updated from ${current_version} to ${oh_version}"
+else
+  printf '\033[31mWARNING:\033[m openHAB updated from %s to %s, but %s update steps failed. Please check the errors above.\n' "${current_version}" "${oh_version}" "${errors}" >&2
+fi
 echo ""
