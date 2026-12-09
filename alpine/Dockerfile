@@ -53,6 +53,7 @@ RUN apk update --no-cache && \
         eudev \
         fontconfig \
         gcompat \
+        jattach \
         libcap \
         nss \
         shadow \
@@ -60,7 +61,7 @@ RUN apk update --no-cache && \
         tini \
         ttf-dejavu \
         tzdata \
-        openjdk${JAVA_VERSION} \
+        openjdk${JAVA_VERSION}-jre \
         unzip \
         wget \
         zip && \

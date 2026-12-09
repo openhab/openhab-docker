@@ -285,6 +285,10 @@ You can connect to a console of an already running openHAB container with the fo
 
 The default password for the login is: `habopen`
 
+The images contain a JRE without JDK tools such as `jstack`. Use [jattach](https://github.com/jattach/jattach) to create a thread dump:
+
+`docker exec openhab sh -c 'jattach $(pgrep -o java) threaddump'`
+
 ### Startup modes
 
 #### Server mode
