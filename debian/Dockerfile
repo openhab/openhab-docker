@@ -70,6 +70,7 @@ RUN apt-get update && \
         curl \
         fontconfig \
         iputils-ping \
+        jattach \
         libcap2-bin \
         locales \
         locales-all \
