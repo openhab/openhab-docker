@@ -46,11 +46,15 @@ platforms() {
 	local version="$1"
 	local base="$2"
 
-	if [[ "$version" =~ ^4.*$ ]] && [ "$base" == "debian" ]; then
+	if [[ ! "$version" =~ ^4.*$ ]]; then
+		# There are no linux/arm/v7 images for openHAB 5 (or newer) because this platform is no longer supported.
+		echo "linux/amd64,linux/arm64,linux/riscv64"
+	elif [ "$base" == "debian" ]; then
+		# There are no linux/riscv64 images for openHAB 4 because the Debian 12 base image is unavailable for this platform.
 		echo "linux/amd64,linux/arm64,linux/arm/v7"
 	else
-		# There are no linux/arm/v7 images for openHAB 5 (or newer) because this platform is no longer supported.
-		# There are no linux/arm/v7 Alpine images for openHAB 3 (or newer) because the required openjdk package is unavailable for this platform.
+		# There are no linux/arm/v7 Alpine images for openHAB 3 (or newer) and no linux/riscv64 Alpine images for openHAB 4
+		# because the required openjdk package is unavailable for these platforms.
 		echo "linux/amd64,linux/arm64"
 	fi
 }
