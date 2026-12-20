@@ -95,6 +95,7 @@ The following Docker platforms are supported (automatically determined):
 * `linux/amd64`
 * `linux/arm64`
 * `linux/arm/v7` (Debian openHAB 4 (or older), Alpine openHAB 2 (or older))
+* `linux/riscv64` (openHAB 5 (or newer))
 
 ## Usage
 
