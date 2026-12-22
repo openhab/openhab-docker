@@ -4,7 +4,7 @@
 
 [![Build Status](https://ci.openhab.org/job/openHAB-Docker/badge/icon)](https://ci.openhab.org/job/openHAB-Docker/)
 [![EPL-2.0](https://img.shields.io/badge/license-EPL%202-green.svg)](https://opensource.org/licenses/EPL-2.0)
-[![Docker Version](https://img.shields.io/badge/version-5.2.5-blue)](https://hub.docker.com/repository/docker/openhab/openhab/tags?name=5.2.5)
+[![Docker Version](https://img.shields.io/badge/version-5.3.0-blue)](https://hub.docker.com/repository/docker/openhab/openhab/tags?name=5.3.0)
 [![Docker Stars](https://img.shields.io/docker/stars/openhab/openhab.svg?cacheSeconds=2592000)](https://hub.docker.com/r/openhab/openhab/)
 [![Docker Pulls](https://img.shields.io/docker/pulls/openhab/openhab.svg?cacheSeconds=2592000)](https://hub.docker.com/r/openhab/openhab/)
 [![GitHub Issues](https://img.shields.io/github/issues/openhab/openhab-docker.svg)](https://github.com/openhab/openhab-docker/issues)
@@ -70,13 +70,10 @@ The openHAB Docker images are available in the [openhab/openhab](https://hub.doc
 **Versions:**
 
 * **Stable:** Thoroughly tested semi-annual official releases of openHAB. Use the stable version for your production environment if you do not need the latest enhancements and prefer a robust system.
+  * `5.3.0` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/5.3.0))
   * `5.2.5` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/5.2.5))
-  * `5.1.4` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/5.1.4))
-* **Milestone:** Intermediary releases of the next openHAB version which are released about once a month. They include recently added features and bugfixes and are a good compromise between the current stable version and the bleeding-edge and potentially unstable snapshot version.
-  * `5.3.0.RC1` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/5.3.0.RC1))
-  * `5.3.0.M7` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/5.3.0.M7))
 * **Snapshot:** Usually 1 or 2 days old and include the latest code. Use these for testing out very recent changes using the latest code. Be aware that some snapshots might be unstable so use these in production at your own risk!
-  * `5.3.0-snapshot`
+  * `5.4.0-snapshot`
 
 **Distributions:**
 
@@ -86,7 +83,7 @@ The openHAB Docker images are available in the [openhab/openhab](https://hub.doc
 The Alpine images are substantially smaller than the Debian images but may be less compatible because OpenJDK is used (see [Prerequisites](https://www.openhab.org/docs/installation/#prerequisites) for known disadvantages).
 Older container images may use older versions of the Debian and Alpine base images.
 
-If you are unsure about what your needs are, you probably want to use `openhab/openhab:5.2.5`.
+If you are unsure about what your needs are, you probably want to use `openhab/openhab:5.3.0`.
 
 **Platforms:**
 
@@ -105,7 +102,7 @@ The following Docker platforms are supported (automatically determined):
 
 The following will run openHAB in demo mode on the host machine:
 
-`docker run --name openhab --net=host openhab/openhab:5.2.5`
+`docker run --name openhab --net=host openhab/openhab:5.3.0`
 
 _**NOTE:** Although this is the simplest method to getting openHAB up and running, but it is not the preferred method.
 To properly run the container, please specify a **host volume** for the directories._
@@ -131,7 +128,7 @@ docker run \
   -e "TZ=Europe/Berlin" \
   -d \
   --restart=always \
-  openhab/openhab:5.2.5
+  openhab/openhab:5.3.0
 ```
 
 #### Running from compose-file.yml
@@ -141,7 +138,7 @@ Create the following `docker-compose.yml` for use of local directories and start
 ```yaml
 services:
   openhab:
-    image: "openhab/openhab:5.2.5"
+    image: "openhab/openhab:5.3.0"
     restart: always
     network_mode: host
     volumes:
@@ -159,7 +156,7 @@ Create the following `docker-compose.yml` for use of Docker volumes and start th
 ```yml
 services:
   openhab:
-    image: "openhab/openhab:5.2.5"
+    image: "openhab/openhab:5.3.0"
     restart: always
     network_mode: host
     volumes:
@@ -190,7 +187,7 @@ Create the following `docker-compose.yml` and start the container with `docker c
 services:
   openhab:
     container_name: openhab
-    image: "openhab/openhab:5.2.5"
+    image: "openhab/openhab:5.3.0"
     restart: always
     network_mode: host
     cap_add:
@@ -210,7 +207,7 @@ On Windows and macOS ports should be exposed by adding port options to commands 
 ```yaml
 services:
   openhab:
-    image: "openhab/openhab:5.2.5"
+    image: "openhab/openhab:5.3.0"
     restart: always
     ports:
       - "8080:8080"
@@ -239,7 +236,7 @@ docker run \
   -v /opt/openhab/conf:/openhab/conf \
   -v /opt/openhab/userdata:/openhab/userdata \
   -e "TZ=Europe/Berlin" \
-  openhab/openhab:5.2.5
+  openhab/openhab:5.3.0
 ```
 
 ### Automating Docker setup using Ansible (for advanced user)
@@ -258,7 +255,7 @@ If run elsewhere, replace it with ro.
     tags: openhab
     docker_container:
       name: openhab
-      image: openhab/openhab:5.2.5
+      image: openhab/openhab:5.3.0
       state: started
       detach: yes
       ports:
@@ -296,7 +293,7 @@ The images contain a JRE without JDK tools such as `jstack`. Use [jattach](https
 
 The container starts openHAB in server mode when no TTY is provided, example:
 
-`docker run --detach --name openhab openhab/openhab:5.2.5`
+`docker run --detach --name openhab openhab/openhab:5.3.0`
 
 When the container runs in server mode you can also add a console logger so it prints logging to stdout so you can check the logging of a container named "openhab" with:
 
@@ -313,13 +310,13 @@ To use a console logger with openHAB 2, edit `userdata/etc/org.ops4j.pax.logging
 
 When a TTY is provided openHAB is started with an interactive console, e.g.: 
 
-`docker run -it openhab/openhab:5.2.5`
+`docker run -it openhab/openhab:5.3.0`
 
 #### Debug mode
 
 The debug mode is started with the command:
 
-`docker run -it openhab/openhab:5.2.5 ./start_debug.sh`
+`docker run -it openhab/openhab:5.3.0 ./start_debug.sh`
 
 ## Environment variables
 
@@ -546,7 +543,7 @@ Check out the GitHub repository and run the following commands from its root dir
 docker build \
   --file debian/Dockerfile \
   --build-arg JAVA_VERSION=21 \
-  --build-arg OPENHAB_VERSION=5.2.5 \
+  --build-arg OPENHAB_VERSION=5.3.0 \
   --tag openhab/openhab \
   .
 ```
@@ -575,7 +572,7 @@ Then run the following command from the root directory to build an ARM64 Debian 
 docker buildx build \
   --file debian/Dockerfile \
   --build-arg JAVA_VERSION=21 \
-  --build-arg OPENHAB_VERSION=5.2.5 \
+  --build-arg OPENHAB_VERSION=5.3.0 \
   --platform linux/arm64 \
   --tag openhab/openhab \
   --load \
